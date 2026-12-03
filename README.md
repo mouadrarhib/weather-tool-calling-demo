@@ -1,7 +1,8 @@
 # Weather Tool Calling and RAG Learning Project
 
-A Python learning project combining validated LLM tool calling with PDF-based
-retrieval-augmented generation (RAG), exposed through a local FastAPI API.
+A learning project combining validated LLM tool calling with a PDF-based rental
+policy assistant. The assistant uses React and FastAPI for retrieval-augmented
+generation (RAG).
 
 The weather data and rental policies are fictional practice data. Embeddings
 are generated locally; answer generation uses real OpenRouter model requests.
@@ -10,7 +11,8 @@ are generated locally; answer generation uses real OpenRouter model requests.
 
 ```mermaid
 flowchart TD
-    Q["Question + location"] --> API["FastAPI: validate request"]
+    UI["React form"] -->|Axios and Vite proxy| API["FastAPI: validate request"]
+    Q["Direct API request"] --> API
     API --> R["Filter chunks and rank by similarity"]
     PDF["Policy PDF"] --> C["Extract pages + source metadata"]
     C --> V["Load cached document vectors or rebuild"]
@@ -19,8 +21,10 @@ flowchart TD
     E -- No --> N["Return no evidence; skip LLM"]
     E -- Yes --> MODE{"Endpoint?"}
     MODE -- /search --> P["Return passage + source + page"]
-    MODE -- /ask --> L["LLM receives question + evidence"]
-    L --> A["Answer with citation or explain missing information"]
+    MODE -- /ask --> L["LLM receives question + up to two passages"]
+    L --> A["Answer with citations or an explanation of missing information"]
+    A --> B["React shows Markdown and expandable PDF sources"]
+    N -.-> B
 ```
 
 **Retrieve first, generate second.** `/search` returns evidence without an LLM
@@ -47,17 +51,19 @@ The weather example loads its lookup function from the cloned curriculum.
 | `embedding_cache.py` | Content/configuration-based local vector cache |
 | `check_cache.py` | Manual cache-invalidation experiment |
 | `filtered_semantic_search.py` | Filtering and thresholded semantic retrieval |
-| `evaluate_retrieval.py` | Eleven chunk-ID-and-page checks |
+| `evaluate_retrieval.py` | Eleven top-1 ID/page checks and one top-2 check |
 | `rag_demo.py` | Reusable answer_question function and guarded CLI demo |
 | `api.py` | FastAPI request/response models and endpoints |
+| `frontend/src/App.jsx` | React form, loading state, Markdown answers and expandable PDF sources |
+| `frontend/vite.config.js` | Tailwind integration and local API proxy |
 | `test_api.py` | Six API/service-boundary tests |
 | `real_embeddings.py` | Embedding and similarity learning exercise |
 | `semantic_search_practice.py` | Invented vectors and distance learning exercise |
 
 ## Setup
 
-Use a Python version compatible with the installed dependencies. Development
-has included Python 3.14 on Linux; dependencies are not pinned yet.
+Development used Python 3.14 and Node.js 24 on Linux. Python dependencies
+are not pinned. The frontend uses npm and its lockfile.
 
 ```bash
 git clone https://github.com/mouadrarhib/weather-tool-calling-demo.git
@@ -89,6 +95,52 @@ OPENROUTER_API_KEY=your_actual_key_here
 
 Never commit `.env`. Keep `.venv/`, `.cache/`, `__pycache__/`, and the nested
 curriculum clone excluded through `.gitignore`. The key stays on the backend.
+
+## Run the App Locally
+
+Start each server in a separate terminal from the project root.
+
+**Terminal 1 — FastAPI**
+
+```bash
+source .venv/bin/activate
+python -m uvicorn api:app --reload
+```
+
+Wait for startup to finish. [Swagger UI](http://127.0.0.1:8000/docs) lets you
+test the backend directly.
+
+**Terminal 2 — React**
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the [Rental Policy Assistant](http://localhost:5173/), or use the URL
+printed by Vite. The form submits questions for Casablanca. Axios calls
+`POST /api/ask`, and Vite forwards it to FastAPI's `POST /ask` at
+`127.0.0.1:8000`. The OpenRouter key stays in the Python backend.
+
+### Browser Checks
+
+1. Ask **“What is the cancellation fee, and what documents should I bring at pickup?”**
+   The answer should cover both parts. Expand the sources for pages 1 and 3.
+2. In the same tab, ask **“How do I bake a chocolate cake?”** The no-evidence
+   message should appear and the previous sources should clear.
+3. Stop FastAPI and submit a rental question. The frontend should show an error
+   and re-enable **Ask**. Restart FastAPI and retry to see the answer and sources.
+
+Run from `frontend/`:
+
+```bash
+npm run lint
+npm run build
+```
+
+The local run reported zero lint warnings or errors and a successful build.
+The Vite proxy works in development. A deployed frontend requires its own API routing.
 
 ## Weather Tool Calling
 
@@ -188,7 +240,7 @@ Local policy PDF
 User question
 → filter applicable chunks
 → compare embeddings
-→ select relevant evidence
+→ select up to two passages at the similarity threshold
 → send question and evidence to the LLM
 → answer with a source or acknowledge missing information
 ```
@@ -203,12 +255,13 @@ Change the question passed to `answer_question()` in the guarded CLI example
 to try another question. Other modules can import this function without a model
 API request. The imported retrieval module still loads the embedding model.
 
-`answer_question(question, location="Casablanca")` returns `found`, `answer`,
-and `passage`. It retrieves before loading API credentials or creating the model
-client. A context manager closes that client after generation.
+`answer_question(question, location="Casablanca")` calls
+`retrieve_passages(..., k=2)` and sends the text, filename, page and ID of
+all selected passages in one OpenRouter request. It returns `found`, `answer`,
+the first result as `passage`, and the full list as `passages`.
 
-When evidence is selected, the script makes one OpenRouter model request.
-When retrieval returns `None`, it skips answer generation.
+An empty list skips credential loading and model-client creation. When
+generation runs, a context manager closes the client afterward.
 
 ### Demonstrated Supported Answer
 
@@ -247,7 +300,7 @@ A related chunk does not necessarily support the requested answer.
 ### No-Evidence Behaviour
 
 For unrelated questions, retrieval can reject low-similarity candidates.
-When retrieval returns `None`, the script displays:
+When no passage qualifies, the script displays:
 
 ```text
 No sufficiently relevant evidence was found in the applicable documents.
@@ -255,9 +308,8 @@ No sufficiently relevant evidence was found in the applicable documents.
 
 No OpenRouter request is made on this path.
 
-This behaviour was demonstrated with an unrelated cooking question before
-the move to file-based chunks. The updated local retrieval evaluation also
-checks unrelated cooking and geography questions.
+The no-evidence response was verified in the React UI. The local retrieval
+evaluation also covers unrelated cooking and geography questions.
 
 ## Retrieval Evaluation
 
@@ -288,8 +340,9 @@ whether the applicable document contains enough information to answer.
 
 ### Observed Results
 
-All eleven checks passed against the PDF chunks, verifying both the retrieved
-chunk ID and page number. The existing threshold remained unchanged.
+All eleven top-1 checks passed against the PDF chunks, verifying the retrieved
+chunk ID and page. One additional top-2 check passed for the combined fee and
+pickup question, which retrieved pages 1 and 3. The threshold remained at 0.3.
 
 Example observed similarities:
 
@@ -319,16 +372,19 @@ It does not establish general RAG reliability.
 
 ### Similarity Threshold
 
-`retrieve_passage` defaults to:
+Both retrieval functions default to:
 
 ```python
 min_similarity=0.3
 ```
 
-It returns `None` when:
+`retrieve_passage` uses `k=1` and returns `None` when:
 
 - No chunks match the metadata filters, or
 - The highest similarity is below the threshold.
+
+`retrieve_passages` returns up to `k` qualifying passages in descending
+similarity order, or an empty list when none qualify.
 
 The threshold was originally selected using the earlier sample passages.
 It remained unchanged for the text-file and PDF evaluations.
@@ -400,7 +456,9 @@ answer from OpenRouter. Returns HTTP 200 with:
 
 - `found`: whether a sufficiently relevant passage was retrieved.
 - `answer`: generated text, or the no-evidence explanation.
-- `passage`: source evidence with ID, filename, page and similarity, or null.
+- `passage`: the highest-ranked passage, or `null`.
+- `passages`: up to two qualifying passages, each with ID, text, source filename,
+  page and similarity.
 
 `found: true` does not guarantee the passage answers every requested detail.
 The refundability case found evidence while correctly acknowledging a missing rule.
@@ -411,7 +469,8 @@ No-evidence response:
 {
   "found": false,
   "answer": "No sufficiently relevant evidence was found in the applicable documents.",
-  "passage": null
+  "passage": null,
+  "passages": []
 }
 ```
 
@@ -468,7 +527,10 @@ Through /docs, the learner demonstrated:
 - /search no-evidence response and blank-question validation.
 - /ask fee answer with both timing conditions and source/page metadata.
 - /ask refundability answer acknowledging missing information.
-- /ask unrelated-question response with found=false and passage=null.
+- /ask unrelated question with `found: false`, `passage: null` and `passages: []`.
+- /ask combined fee and pickup question with citations and sources for pages 1 and 3.
+- /ask combined fee and refundability question with the fee rules and an explanation
+  that refundability is unspecified.
 
 These observations supplement the mocked tests; they are not a broad evaluation.
 
@@ -483,7 +545,6 @@ These observations supplement the mocked tests; they are not a broad evaluation.
 - Location and status are assigned metadata, not extracted facts.
 - Chunk IDs depend on page order for PDFs and section order for the text loader.
 - Page metadata checks verify retrieval output, not every generated citation.
-- Retrieval returns at most one chunk.
 - The provisional similarity threshold needs broader evaluation.
 - Document vectors persist in a local file cache, not a vector database.
 - The cache is a single-file learning implementation; production concurrency is not addressed.
@@ -494,7 +555,7 @@ These observations supplement the mocked tests; they are not a broad evaluation.
 - FastAPI maps expected model-provider failures to HTTP errors; the standalone RAG CLI does not yet catch them.
 - Six API/service-boundary tests cover selected paths, not full generated-answer quality.
 - API authentication, per-user authorization, rate limiting and deployment are not implemented.
-- No React interface has been implemented in this learning project.
+- The React frontend was verified locally and submits Casablanca as the location.
 - Weather model-provider error handlers still need automated mock tests.
 - Free-provider availability, rate limits, and model selection can vary.
 - The weather implementation supports one tool-execution round followed
@@ -503,10 +564,9 @@ These observations supplement the mocked tests; they are not a broad evaluation.
 
 ## Next Steps
 
-- Add a React interface with question/location inputs, loading/error states,
-  answer display and source/page details.
-- Keep the OpenRouter key in the Python backend; never send it to React.
-- Configure local development proxying or explicit CORS origins when needed.
+- Prepare deployment for React and FastAPI, including routing `/api/ask`
+  to FastAPI's `/ask` and configuring backend secrets.
+- Verify the same browser scenarios against the deployed app.
 - Add authentication and access controls before exposing private documents.
 - Improve model initialization, logging, tests and dependency reproducibility.
 - Expand retrieval and grounded-answer evaluation beyond the practice PDF.
