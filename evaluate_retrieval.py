@@ -1,4 +1,5 @@
-from filtered_semantic_search import retrieve_passage
+from filtered_semantic_search import retrieve_passage, retrieve_passages
+
 
 test_cases = [
     {
@@ -113,3 +114,13 @@ for case in test_cases:
         print("Similarity:", round(passage["similarity"], 3))
 
 print(f"\nPassed: {passed}/{len(test_cases)}")
+
+passages = retrieve_passages(
+    "What is the cancellation fee, and what documents should I bring at pickup?",
+    location="Casablanca",
+    k=2,
+)
+
+pages = sorted(passage["page"] for passage in passages)
+assert pages == [1, 3], f"Expected pages 1 and 3, got {pages}"
+print("Top-2 retrieval: PASS (pages 1 and 3)")

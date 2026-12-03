@@ -57,6 +57,7 @@ class AskResponse(BaseModel):
     found: bool
     answer: str
     passage: Passage | None
+    passages: list[Passage]
 
 
 @app.post("/ask", response_model=AskResponse)

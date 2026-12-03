@@ -3,8 +3,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from openai import OpenAI
-
-from filtered_semantic_search import retrieve_passage
+from filtered_semantic_search import retrieve_passages
 
 
 SYSTEM_INSTRUCTION = (
@@ -18,11 +17,23 @@ SYSTEM_INSTRUCTION = (
     "for supported claims."
 )
 
+def format_evidence(passages):
+    blocks = []
+
+    for passage in passages:
+        blocks.append(
+            f"Source: {passage['source']}\n"
+            f"Page: {passage['page']}\n"
+            f"Passage ID: {passage['id']}\n"
+            f"Text: {passage['text']}"
+        )
+
+    return "\n\n".join(blocks)
 
 def answer_question(question, location="Casablanca"):
-    passage = retrieve_passage(question, location=location)
+    passages = retrieve_passages(question, location=location, k=2)
 
-    if passage is None:
+    if not passages:
         return {
             "found": False,
             "answer": (
@@ -30,7 +41,10 @@ def answer_question(question, location="Casablanca"):
                 "in the applicable documents."
             ),
             "passage": None,
+            "passages": [],
         }
+    evidence = format_evidence(passages)
+    passage = passages[0]
 
     # Configure the model only when answer generation is needed.
     load_dotenv(
@@ -59,13 +73,7 @@ def answer_question(question, location="Casablanca"):
                 },
                 {
                     "role": "user",
-                    "content": (
-                        f"Question: {question}\n\n"
-                        f"Evidence:\n{passage['text']}\n\n"
-                        f"Source: {passage['source']}\n"
-                        f"Page: {passage['page']}\n"
-                        f"Passage ID: {passage['id']}"
-                    ),
+                    "content": f"Question: {question}\n\nEvidence:\n{evidence}",
                 },
             ],
             max_tokens=500,
@@ -80,6 +88,7 @@ def answer_question(question, location="Casablanca"):
         "found": True,
         "answer": answer,
         "passage": passage,
+        "passages": passages,
     }
 
 

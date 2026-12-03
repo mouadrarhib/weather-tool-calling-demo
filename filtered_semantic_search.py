@@ -20,7 +20,7 @@ document_embeddings = load_or_create_embeddings(
 )
 
 
-def retrieve_passage(question, location="Casablanca", min_similarity=0.3,):
+def retrieve_passages(question, location="Casablanca", min_similarity=0.3, k=2):
     # Keep the positions of documents that apply.
     eligible_indices = [
         index
@@ -30,7 +30,7 @@ def retrieve_passage(question, location="Casablanca", min_similarity=0.3,):
     ]
 
     if not eligible_indices:
-        return None
+        return []
 
     # Only the question gets a new embedding for each search.
     question_embedding = model.encode(question)
@@ -40,20 +40,38 @@ def retrieve_passage(question, location="Casablanca", min_similarity=0.3,):
         document_embeddings[eligible_indices],
     )[0]
 
-    best_position = int(scores.argmax())
-    document_index = eligible_indices[best_position]
-    best_document = documents[document_index]
-    best_score = float(scores[best_position])
-    if best_score < min_similarity:
-        return None
+    ranked_positions = sorted(
+        range(len(scores)),
+        key=lambda position: float(scores[position]),
+        reverse=True,
+    )
 
-    return {
-        "id": best_document["id"],
-        "text": best_document["text"],
-        "source": best_document["source"],
-        "page": best_document["page"],
-        "similarity": best_score,
-    }
+    passages = []
+    for position in ranked_positions[:k]:
+        score = float(scores[position])
+        if score < min_similarity:
+            break
+
+        document = documents[eligible_indices[position]]
+        passages.append({
+            "id": document["id"],
+            "text": document["text"],
+            "source": document["source"],
+            "page": document["page"],
+            "similarity": score,
+        })
+
+    return passages
+
+
+def retrieve_passage(question, location="Casablanca", min_similarity=0.3):
+    passages = retrieve_passages(
+        question,
+        location=location,
+        min_similarity=min_similarity,
+        k=1,
+    )
+    return passages[0] if passages else None
 
 
 if __name__ == "__main__":

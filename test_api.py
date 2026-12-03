@@ -34,16 +34,19 @@ class TestAPI(unittest.TestCase):
         mock_retrieve.assert_not_called()
 
     def test_ask_returns_answer_and_evidence(self):
+        passage = {
+            "id": "rental-pdf-01",
+            "text": "Cancellations less than 24 hours before pickup cost 100 MAD.",
+            "source": "rental_policy.pdf",
+            "page": 1,
+            "similarity": 0.7,
+        }
+
         expected_result = {
             "found": True,
             "answer": "Cancellation costs 100 MAD within 24 hours of pickup.",
-            "passage": {
-                "id": "rental-pdf-01",
-                "text": "Cancellations less than 24 hours before pickup cost 100 MAD.",
-                "source": "rental_policy.pdf",
-                "page": 1,
-                "similarity": 0.7,
-            },
+            "passage": passage,
+            "passages": [passage],
         }
 
         with patch(
@@ -144,11 +147,12 @@ class TestAPI(unittest.TestCase):
 
     def test_no_evidence_skips_model_client(self):
         with (
-            patch.object(rag_demo, "retrieve_passage", return_value=None),
+            patch.object(rag_demo, "retrieve_passages", return_value=[]),
             patch.object(rag_demo, "OpenAI") as mock_client,
         ):
             result = answer_question("How do I bake a chocolate cake?")
 
         self.assertFalse(result["found"])
         self.assertIsNone(result["passage"])
+        self.assertEqual(result["passages"], [])
         mock_client.assert_not_called()
